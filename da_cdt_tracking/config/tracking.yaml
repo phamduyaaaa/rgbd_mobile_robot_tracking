@@ -1,0 +1,62 @@
+# Tham số cho các node bám người (tracking.launch.py nạp file này).
+# Chỉnh PID lúc đang chạy, không cần khởi động lại:
+#   ros2 param set /person_follower angular_kp 2.5
+# Chỉnh xong thì ghi lại giá trị tốt vào đây.
+
+person_detector:
+  ros__parameters:
+    conf_threshold: 0.4
+    iou_threshold: 0.5
+    class_ids: [0]            # 0 = person (COCO)
+    max_rate: 15.0            # Hz (thời gian thực), giới hạn tải CPU cho YOLO
+    num_threads: 4            # luồng CPU cho onnxruntime (đo: 1 -> 55 ms, 2 -> 35 ms, 4 -> 28 ms)
+    surface_to_center: 0.12   # m, từ bề mặt người (depth đo được) vào tâm người
+    max_depth: 8.0
+
+target_tracker:
+  ros__parameters:
+    fixed_frame: odom
+    robot_frame: base_footprint
+    publish_rate: 30.0
+    sigma_a: 1.5              # m/s^2, người có thể đổi vận tốc nhanh cỡ nào
+    meas_std_base: 0.08       # m
+    meas_std_per_m: 0.03      # m/m, nhiễu đo tăng theo khoảng cách
+    gate_chi2: 9.21           # cổng ghép phát hiện, chi2 2 bậc tự do 99%
+    tracking_timeout: 0.5     # s không thấy -> PREDICTING
+    lost_timeout: 3.0         # s không thấy -> LOST
+    max_init_range: 6.0       # m
+    reacquire_radius: 1.5     # m, đang PREDICTING thì bắt lại người cách dự đoán < mức này
+    max_tf_wait: 0.5          # s, chờ TF tại thời điểm ảnh tối đa bao lâu rồi bỏ phát hiện
+
+person_follower:
+  ros__parameters:
+    enabled: true
+    rate: 20.0
+    desired_distance: 1.0     # m, khoảng cách muốn giữ với người
+    stop_distance: 0.5        # m, gần hơn thì không tiến
+    distance_deadband: 0.05
+    max_linear: 0.45          # m/s (DiffDrive giới hạn 0.5)
+    max_reverse: 0.15
+    max_angular: 1.5          # rad/s
+    max_linear_accel: 0.8     # m/s^2, KHÔNG tăng quá 1.2 (robot chổng đầu)
+    max_angular_accel: 3.0
+    heading_slowdown_start: 0.35
+    heading_slowdown_stop: 0.9
+    linear_kp: 0.8
+    linear_ki: 0.05
+    linear_kd: 0.1
+    angular_kp: 2.0
+    angular_ki: 0.0
+    angular_kd: 0.15
+    search_angular: 0.6       # rad/s khi quay tìm người
+    search_timeout: 15.0      # s
+    target_timeout: 0.5
+
+tracking_evaluator:
+  ros__parameters:
+    actor_name: person
+    odom_origin: [0.0, 0.0, 0.0]   # x, y, yaw của frame odom trong world (= vị trí spawn robot)
+    rate: 20.0
+    camera_half_fov: 0.5236
+    log_dir: ~/.ros/tracking_logs
+    summary_period: 15.0

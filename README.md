@@ -6,8 +6,10 @@ Robot làm được trong mô phỏng:
 - Lái bằng topic `/cmd_vel` (plugin DiffDrive của Gazebo), phát odometry `/odom` và TF.
 - Phát ảnh màu, ảnh độ sâu và point cloud từ camera Astra.
 - Hiển thị mô hình, TF, ảnh camera trong RViz2.
+- **Bám theo người đi bộ**: phát hiện người bằng YOLOv8n, ước lượng vị trí bằng bộ lọc Kalman, điều khiển bằng PID (package `da_cdt_tracking`, xem [Bám người](#bám-người)).
 
 Lịch sử các lựa chọn công nghệ và lý do thay đổi: xem [docs/LICH_SU_CONG_NGHE.md](docs/LICH_SU_CONG_NGHE.md).
+Quá trình phát triển phần bám người: xem [docs/BAM_DOI_TUONG.md](docs/BAM_DOI_TUONG.md).
 
 ## Cấu trúc thư mục
 
@@ -17,6 +19,17 @@ da_cdt_k18/
 ├── docker-compose.yml             # Phương án thay thế: chạy trong Docker
 ├── docker/Dockerfile              # Image Docker: desktop-full + các gói còn thiếu
 ├── docs/LICH_SU_CONG_NGHE.md      # Lịch sử công nghệ
+├── docs/BAM_DOI_TUONG.md          # Nhật ký phát triển phần bám người
+├── docs/hinh/                     # Hình kết quả dùng trong tài liệu
+├── tracking_logs/                 # (tự tạo khi chạy Docker) log CSV đánh giá bám người
+├── da_cdt_tracking/               # Package ROS 2 (ament_python): bám người
+│   ├── da_cdt_tracking/           # Code Python: các node + module thuần (PID, Kalman, YOLO...)
+│   ├── launch/tracking.launch.py  # Gazebo (world có người đi bộ) + toàn bộ node bám
+│   ├── config/tracking.yaml       # Tham số các node (PID, Kalman, YOLO)
+│   ├── worlds/tracking_world.sdf  # World có actor "person" đi quỹ đạo vuông 3 m x 3 m
+│   ├── models/yolov8n.onnx        # YOLOv8n xuất ONNX, đầu vào 320x320
+│   ├── scripts/                   # Xuất lại model ONNX, vẽ đồ thị từ log
+│   └── test/                      # pytest cho các module thuần Python
 └── da_cdt_robot_description/      # Package ROS 2 (ament_cmake)
     ├── urdf/
     │   ├── da_cdt_robot.urdf.xacro    # File chính, launch đọc file này
@@ -57,8 +70,7 @@ Mở terminal **Ubuntu 24.04** (môi trường đã được tự nạp qua `~/.
 ```bash
 # Gazebo + RViz2
 ros2 launch da_cdt_robot_description gazebo.launch.py
-```
-```bash
+
 # Chỉ xem mô hình URDF trong RViz2 (kéo thanh trượt để xoay joint)
 ros2 launch da_cdt_robot_description display.launch.py
 ```
@@ -97,6 +109,152 @@ Ví dụ: `ros2 launch da_cdt_robot_description gazebo.launch.py gui:=false`
 Mọi dữ liệu camera mang `frame_id` = `link_camera_optical` (frame quang học chuẩn ROS: z ra trước).
 
 Topic camera chỉ được chuyển khi có node đăng ký (`lazy` trong `config/ros_gz_bridge.yaml`), nên tắt lớp ảnh trong RViz2 cũng giảm tải cho Gazebo.
+
+## Bám người
+
+Robot tự bám theo một người đi bộ (actor của Gazebo) và giữ khoảng cách 1 m. Người đi vòng quanh hình vuông 3 m × 3 m, mỗi vòng 34 s. Robot phát hiện người bằng YOLOv8n, ước lượng vị trí bằng bộ lọc Kalman và bám theo bằng PID.
+
+Phần này **chạy bằng Docker**: image đã có sẵn `onnxruntime`, `vision_msgs` và mesh người đi bộ, không phải cài gì lên máy. Cách cài Docker Desktop trên máy mới: xem [Phương án thay thế: Docker](#phương-án-thay-thế-docker). `setup_windows.bat` (cài thẳng vào WSL) **không** cài phụ thuộc cho phần bám người.
+
+### 1. Khởi động container
+
+Chạy trong PowerShell hoặc terminal, tại thư mục gốc đồ án:
+
+```bash
+docker compose up -d --build --wait   # lần đầu (hoặc sau khi Dockerfile thay đổi) mất vài phút
+```
+
+Mỗi lệnh `ros2 ...` bên dưới chạy **trong container**. Mở terminal vào container (mở bao nhiêu terminal cũng được):
+
+```bash
+docker compose exec ros2 bash
+```
+
+### 2. Chạy mô phỏng bám người (terminal 1)
+
+```bash
+ros2 launch da_cdt_tracking tracking.launch.py
+```
+
+Sau vài giây sẽ mở 2 cửa sổ: **Gazebo** (người đi bộ, robot chạy theo sau) và **RViz2** (nhìn từ trên xuống, kèm ảnh camera). Robot bắt đầu bám ngay khi thấy người.
+
+Tuỳ chọn khi chạy:
+
+| Lệnh | Tác dụng |
+|---|---|
+| `ros2 launch da_cdt_tracking tracking.launch.py gui:=false` | Không mở cửa sổ Gazebo, chỉ xem bằng RViz2 (nhẹ hơn nhiều) |
+| `ros2 launch da_cdt_tracking tracking.launch.py follow:=false` | Chỉ phát hiện và ước lượng, robot đứng yên để lái tay (xem mục 5) |
+| `ros2 launch da_cdt_tracking tracking.launch.py desired_distance:=1.5` | Giữ khoảng cách 1,5 m thay vì 1 m |
+| `ros2 launch da_cdt_tracking tracking.launch.py evaluate:=false` | Không chạy node đánh giá, không ghi log |
+| `ros2 launch da_cdt_tracking tracking.launch.py rviz:=false` | Không mở RViz2 |
+
+### 3. Xem người
+
+**Trong RViz2** (mở tự động):
+
+| Hiển thị | Ý nghĩa |
+|---|---|
+| Panel ảnh *YOLO debug* | Ảnh camera kèm khung người. Khung **xanh lá** = đã đo được khoảng cách, **đỏ** = không có độ sâu. Chữ trên khung: độ tin cậy YOLO và khoảng cách (m) |
+| Trụ to **xanh lá** | Vị trí người do Kalman ước lượng, đang thấy người (`TRACKING`) |
+| Trụ to **cam** | Mất phát hiện, đang dự đoán theo vận tốc (`PREDICTING`) |
+| Mũi tên dưới trụ | Vận tốc ước lượng của người (dài 1 m = 1 m/s) |
+| Trụ mảnh **xanh dương** | Vị trí **thật** của người, dùng để so sánh |
+| Chuỗi mũi tên **vàng** | Đường robot đã đi (`/odom`) |
+
+Camera chỉ nhìn được ±30°, nên trong lúc robot quay theo người có thể có vài giây ảnh không thấy ai.
+
+**Xem riêng ảnh camera** (terminal 2):
+
+```bash
+ros2 run rqt_image_view rqt_image_view /tracking/debug_image   # ảnh có khung YOLO
+ros2 run rqt_image_view rqt_image_view /camera/color/image_raw # ảnh gốc
+ros2 run rqt_image_view rqt_image_view /camera/depth/image_raw # ảnh độ sâu
+```
+
+**Xem số liệu trong terminal** (terminal 2; `Ctrl+C` để dừng):
+
+```bash
+ros2 topic echo /tracking/status                                # TRACKING / PREDICTING / LOST
+ros2 topic echo /tracking/target --field pose.pose.position     # vị trí người ước lượng (odom)
+ros2 topic echo /tracking/target --field twist.twist.linear     # vận tốc người ước lượng
+ros2 topic echo /tracking/ground_truth --field pose.position    # vị trí thật của người
+ros2 topic hz /tracking/detections                              # tần số YOLO chạy (khung/s)
+```
+
+### 4. Theo dõi và điều khiển việc bám (terminal 2)
+
+```bash
+ros2 topic echo /tracking/follower_state   # FOLLOW (đang bám) / SEARCH (quay tìm) / IDLE (đứng yên)
+ros2 topic echo /cmd_vel                   # lệnh vận tốc gửi cho robot
+```
+
+Đổi tham số **ngay khi đang chạy**, không cần khởi động lại:
+
+```bash
+ros2 param set /person_follower enabled false          # dừng bám (robot đứng yên)
+ros2 param set /person_follower enabled true           # bám lại
+ros2 param set /person_follower desired_distance 1.5   # giữ khoảng cách 1,5 m
+ros2 param set /person_follower max_linear 0.3         # giới hạn vận tốc tiến (m/s)
+ros2 param set /person_follower angular_kp 2.5         # chỉnh PID góc (angular_ki, angular_kd)
+ros2 param set /person_follower linear_kp 1.0          # chỉnh PID khoảng cách (linear_ki, linear_kd)
+ros2 param list /person_follower                       # xem tất cả tham số
+ros2 param dump /person_follower                       # in giá trị hiện tại (để chép vào tracking.yaml)
+```
+
+Giá trị mặc định nằm trong `da_cdt_tracking/config/tracking.yaml`. Chỉnh được giá trị tốt thì ghi lại vào file này. Đổi `desired_distance` bằng `param set` chỉ áp dụng cho robot; muốn thống kê đánh giá cũng dùng giá trị mới thì chạy lại launch với `desired_distance:=...`.
+
+### 5. Lái tay robot
+
+```bash
+# Terminal 1:
+ros2 launch da_cdt_tracking tracking.launch.py follow:=false
+# Terminal 2 (i tiến, , lùi, j/l quay, k dừng):
+ros2 run teleop_twist_keyboard teleop_twist_keyboard
+```
+
+Đang chạy bám mà muốn lái tay: `ros2 param set /person_follower enabled false` rồi mở teleop. Khi bật bám lại thì tắt teleop trước, tránh hai node cùng gửi `/cmd_vel`.
+
+### 6. Kết quả đánh giá và đồ thị
+
+Node đánh giá in thống kê ra terminal 1 mỗi 15 s và khi tắt: sai số ước lượng, khoảng cách tới người, tỉ lệ thời gian bám được. Log CSV nằm ở thư mục **`tracking_logs/`** của đồ án trên Windows (trong container là `~/.ros/tracking_logs/`).
+
+Vẽ đồ thị cho lần chạy gần nhất (terminal 2, sau khi chạy ít nhất 1 phút):
+
+```bash
+python3 src/da_cdt_tracking/scripts/plot_tracking_log.py \
+  $(ls -t ~/.ros/tracking_logs/tracking_*[0-9].csv | head -1) --out ~/.ros/tracking_logs/hinh
+```
+
+Ra 3 file PNG ở `tracking_logs/hinh/` trên Windows: quỹ đạo người và robot, sai số và khoảng cách theo thời gian, lệnh điều khiển.
+
+### 7. Tắt
+
+- `Ctrl+C` ở terminal 1. Khi tắt, log báo `process has died ... exit code -2` cho Gazebo và `robot_state_publisher`, đôi khi RViz2 báo `Fatal glibc error`: đều là bình thường khi Ctrl+C.
+- Tắt container khi không dùng nữa: `docker compose stop` (bật lại: `docker compose up -d --wait`).
+- Chạy unit test (trong container): `cd src/da_cdt_tracking && python3 -m pytest test -q`.
+
+### Thông tin thêm
+
+Pipeline:
+
+```
+camera RGB + Depth ─► person_detector ─► target_tracker ─► person_follower ─► /cmd_vel
+                      YOLOv8n (ONNX)     Kalman (odom)     2 PID + máy trạng thái
+                      + độ sâu -> 3D     ghép Mahalanobis   FOLLOW / SEARCH / IDLE
+                                                │
+                     tracking_evaluator ◄───────┘  so với vị trí thật của actor, ghi CSV
+```
+
+| Topic | Kiểu | Nội dung |
+|---|---|---|
+| `/tracking/detections` | `vision_msgs/Detection3DArray` | Người phát hiện được, toạ độ 3D trong frame camera |
+| `/tracking/debug_image` | `sensor_msgs/Image` | Ảnh màu kèm bbox và khoảng cách |
+| `/tracking/target` | `nav_msgs/Odometry` | Vị trí + vận tốc người (Kalman), frame `odom` |
+| `/tracking/status` | `std_msgs/String` | `TRACKING` / `PREDICTING` / `LOST` |
+| `/tracking/follower_state` | `std_msgs/String` | `FOLLOW` / `SEARCH` / `IDLE` |
+| `/tracking/ground_truth` | `geometry_msgs/PoseStamped` | Vị trí thật của actor, frame `odom` |
+
+Thiết kế, quá trình phát triển và kết quả đo: [docs/BAM_DOI_TUONG.md](docs/BAM_DOI_TUONG.md).
 
 ## Sửa code
 
@@ -147,3 +305,6 @@ Lái robot: mở thêm terminal bằng `docker compose exec ros2 bash` rồi ch�
 | Cửa sổ Gazebo báo `Failed to create OpenGL context` ngay sau khi Gazebo bị tắt đột ngột | Đợi vài giây rồi chạy lại |
 | Cửa sổ không hiện | `echo $DISPLAY` phải ra `:0`; nếu không, chạy `wsl --shutdown` trong PowerShell rồi mở lại Ubuntu |
 | Vẫn giật | Cắm sạc, bật Power mode → Best performance, đóng bớt ứng dụng nặng (trình duyệt, Docker Desktop) |
+| Bám người: robot không chạy theo | `ros2 topic echo /tracking/status` phải ra `TRACKING`. Nếu là `LOST` thì người đang ngoài tầm camera, đợi vài giây. Kiểm tra `ros2 param get /person_follower enabled` và tắt teleop nếu đang mở |
+| Bám người: panel ảnh *YOLO debug* trong RViz2 trống | Ảnh chỉ được vẽ khi có node xem; đợi vài giây sau khi launch. Kiểm tra `ros2 topic echo --once /tracking/debug_image --field header` |
+| Bám người: launch dừng ngay, log có `Failed to create OpenGL context` | Lỗi tạm thời của cửa sổ Gazebo, thường gặp ngay sau khi container vừa khởi động hoặc Gazebo vừa bị tắt. Đợi vài giây rồi chạy lại (hoặc dùng `gui:=false`) |

@@ -49,6 +49,10 @@ services:
     volumes:
       # Mount package mô tả robot của đồ án vào workspace ROS 2
       - ./da_cdt_robot_description:/ros2_ws/src/da_cdt_robot_description
+      # Package bám người (YOLOv8n + Kalman + PID)
+      - ./da_cdt_tracking:/ros2_ws/src/da_cdt_tracking
+      # Log đánh giá bám người (CSV), lưu ra thư mục đồ án trên Windows để vẽ đồ thị
+      - ./tracking_logs:/root/.ros/tracking_logs
       # Giữ lại kết quả colcon build giữa các lần tắt/bật container
       - ros2_build:/ros2_ws/build
       - ros2_install:/ros2_ws/install

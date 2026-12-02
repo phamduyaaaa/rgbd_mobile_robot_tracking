@@ -1,0 +1,7 @@
+# Log đánh giá bám người (mount từ container Docker)
+tracking_logs/
+
+# Python
+__pycache__/
+.pytest_cache/
+*.egg-info/

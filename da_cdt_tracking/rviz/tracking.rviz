@@ -1,0 +1,87 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Cell Size: 1
+      Plane Cell Count: 14
+      Reference Frame: <Fixed Frame>
+    - Class: rviz_default_plugins/RobotModel
+      Name: RobotModel
+      Enabled: true
+      Description Source: Topic
+      Description Topic:
+        Value: /robot_description
+      Visual Enabled: true
+      Collision Enabled: false
+    - Class: rviz_default_plugins/TF
+      Name: TF
+      Enabled: false
+      Show Names: false
+      Marker Scale: 0.2
+    # Ước lượng của Kalman: trụ xanh lá = TRACKING, cam = PREDICTING; mũi tên = vận tốc
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Tracked person
+      Enabled: true
+      Topic:
+        Value: /tracking/markers
+    # Vị trí thật của actor (tính từ waypoint): trụ mảnh màu xanh dương
+    - Class: rviz_default_plugins/Marker
+      Name: Ground truth
+      Enabled: true
+      Topic:
+        Value: /tracking/ground_truth_marker
+    - Class: rviz_default_plugins/Odometry
+      Name: Robot path
+      Enabled: true
+      Topic:
+        Value: /odom
+      Keep: 200
+      Position Tolerance: 0.1
+      Angle Tolerance: 0.3
+      Shape:
+        Value: Arrow
+        Color: 255; 200; 0
+        Shaft Length: 0.15
+        Shaft Radius: 0.01
+        Head Length: 0.05
+        Head Radius: 0.03
+      Covariance:
+        Value: false
+    # Ảnh màu kèm bbox YOLO và khoảng cách (chỉ được vẽ khi lớp này bật)
+    - Class: rviz_default_plugins/Image
+      Name: YOLO debug
+      Enabled: true
+      Topic:
+        Value: /tracking/debug_image
+        Reliability Policy: Best Effort
+    - Class: rviz_default_plugins/Image
+      Name: Camera Depth
+      Enabled: false
+      Topic:
+        Value: /camera/depth/image_raw
+        Reliability Policy: Best Effort
+  Global Options:
+    Background Color: 48; 48; 48
+    Fixed Frame: odom
+    Frame Rate: 30
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/FocusCamera
+    - Class: rviz_default_plugins/Measure
+  Value: true
+  Views:
+    Current:
+      Class: rviz_default_plugins/TopDownOrtho
+      Scale: 70
+      X: 2.5
+      Y: 1.5
+      Target Frame: <Fixed Frame>
+Window Geometry:
+  Height: 900
+  Width: 1500
